@@ -13,6 +13,12 @@
 #   3. Creates a `vX.Y.Z` tag and a GitHub Release.
 #   4. Generates release notes automatically from the commit messages /
 #      merged PRs since the previous tag (GitHub's built-in generator).
+#   5. Publishes the same version to the PlatformIO Registry as
+#      wassie-dev/SimpleOTAClient, using the PLATFORMIO_AUTH_TOKEN secret.
+#      A missing secret fails the run before anything is tagged.
+#
+# If only the PlatformIO publish fails, a re-run skips it because the tag
+# exists: run `pio pkg publish --owner wassie-dev` from a checkout of the tag.
 #
 # To cut a release: bump `version=` in library.properties, commit, push.
 # CI runs first; if it passes, this workflow tags and releases automatically.
@@ -30,12 +36,13 @@ on:
 
 jobs:
   release:
-    name: Tag and release
+    name: Tag, release and publish
     runs-on: ubuntu-latest
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository
+    concurrency: release   # overlapping runs must not both see a missing tag
     permissions:
       contents: write   # needed to create tags and releases
 
@@ -44,6 +51,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0   # full history needed for release-notes generation
+          persist-credentials: false
 
       - name: Read version from library.properties
         id: lib
@@ -61,6 +69,20 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Require the PlatformIO token
+        if: steps.tag_check.outputs.exists == 'false'
+        env:
+          PLATFORMIO_AUTH_TOKEN: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
+        run: |
+          if [ -z "$PLATFORMIO_AUTH_TOKEN" ]; then
+            echo "::error::Repository secret PLATFORMIO_AUTH_TOKEN is not set; nothing was released."
+            exit 1
+          fi
+
+      - name: Install PlatformIO Core
+        if: steps.tag_check.outputs.exists == 'false'
+        run: pipx install platformio==6.2.0
+
       - name: Create GitHub Release
         if: steps.tag_check.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
@@ -69,3 +91,9 @@ jobs:
           name: ${{ steps.lib.outputs.tag }}
           target_commitish: ${{ github.event.workflow_run.head_sha }}
           generate_release_notes: true   # auto-generates notes from commits/PRs
+
+      - name: Publish to the PlatformIO Registry
+        if: steps.tag_check.outputs.exists == 'false'
+        env:
+          PLATFORMIO_AUTH_TOKEN: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
+        run: pio pkg publish --owner wassie-dev --type library --no-interactive

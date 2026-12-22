@@ -42,7 +42,9 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    concurrency: release   # overlapping runs must not both see a missing tag
+    concurrency:
+      group: release   # overlapping runs must not both see a missing tag
+      queue: max       # every waiting run is kept, so no version is dropped
     permissions:
       contents: write   # needed to create tags and releases
 

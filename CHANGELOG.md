@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.3.0 (unreleased)
+
+Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wassie-dev/simpleOTAClient-core) 1.3.0 (ae00373). API 1.3 (`SIMPLEOTA_API_VERSION_MINOR` is 3): additions only. A sketch written for 1.2.0 builds unchanged, and compiled-in project and device tokens keep working for check-ins.
+
+### Added
+
+- **Registration tokens.** `cfg.token` takes the project's registration token (`soto_reg_...`), the same for every device. A device registers with it on its first check, stores the device token the server answers with in NVS, and uses that for check-ins and status reports. No device token is compiled into the firmware. See the README's *Tokens* section.
+- The stored token survives every OTA update and rollback. A USB flash of an image with a different token drops it, and erasing NVS loses it: the device then registers again, which may need your permission on the dashboard.
+- A compiled-in device token is stored once the server confirms that it belongs to the device. From then on the device uses the stored token, also after the server rotates it.
+
+### Changed
+
+- **Examples:** all six use a registration token. BasicOTA and AdvancedOTA confirm a new image only after it has checked in, and check every 10 seconds during a trial, because a sketch that waits an hour after a failed check misses the confirm timeout. If your polling sketch is based on an earlier version, change its loop the same way. RollbackOTA's health check now includes a successful check-in. AdvancedOTA now checks every hour instead of once, and reads its `device_id` from NVS, because every device runs the same image.
+- `simpleota_init()` accepts a missing token when the device has one stored.
+- Three new NVS keys, `sota_dev_tok`, `sota_tok_src` and `sota_upd_image`, which earlier releases ignore. The existing keys and the order they are written in do not change.
+- On a device with a stored token, an update that cannot be noted in NVS fails with `update_end_failed`.
+
+### Upgrading
+
+- To move devices in the field, see *Moving devices to a registration token* in the README. Nothing has to move: firmware with a project or device token keeps updating.
+- Flash 1.3.0 or newer when you move a device with a stored token to another project over USB. Earlier releases ignore the stored token and leave it in place, so a later update to 1.3.0 would find the token of the old project.
+
+### Footprint
+
+BasicOTA for the ESP32 is 4,260 bytes larger than with 1.2.0, on Arduino-ESP32 3.3.12.
+
 ## 1.2.0
 
 Strict signing, putting an update off, and Retry-After, by moving to [SimpleOTAClient-core](https://github.com/wassie-dev/simpleOTAClient-core) 1.2.0 (1fff3e4), which also brings core 1.1.0. API 1.2 (`SIMPLEOTA_API_VERSION_MINOR` is 2): additions only. A sketch written for 1.0.1 builds unchanged, and with the new fields left at zero it behaves as before, apart from the two changes under *Changed*. Nothing stored in NVS changes.

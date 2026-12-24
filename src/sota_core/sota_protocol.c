@@ -235,7 +235,9 @@ sota_register_result_t sota_protocol_parse_register(const char *resp, sota_regis
     get_opt(resp, "status", out->status, sizeof(out->status));
     get_opt(resp, "device_token", out->device_token, sizeof(out->device_token));
     if (out->device_token[0]) return SOTA_REGISTER_TOKEN;
-    return strcmp(out->status, "keep_token") == 0 ? SOTA_REGISTER_KEEP : SOTA_REGISTER_REFUSED;
+    if (strcmp(out->status, "keep_token") == 0) return SOTA_REGISTER_KEEP;
+    if (strcmp(out->status, "approval_required") == 0) return SOTA_REGISTER_WAITING;
+    return SOTA_REGISTER_REFUSED;
 }
 
 bool sota_protocol_device_token_confirmed(const char *resp)

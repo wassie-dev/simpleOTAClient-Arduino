@@ -80,7 +80,8 @@ typedef enum {
 typedef enum {
     SOTA_REGISTER_TOKEN,   /**< device_token holds the device's new token. */
     SOTA_REGISTER_KEEP,    /**< The token whose hash was sent is still good. */
-    SOTA_REGISTER_REFUSED, /**< No token; status says why. */
+    SOTA_REGISTER_WAITING, /**< No token until the owner allows it ("approval_required"). */
+    SOTA_REGISTER_REFUSED, /**< No token for another reason; status says why. */
 } sota_register_result_t;
 
 /** A 2xx register response. */

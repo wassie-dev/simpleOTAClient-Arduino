@@ -43,6 +43,9 @@
  * - When the server rejects the stored token, the device keeps it and asks
  *   to register again at each check. The server decides, and may wait for
  *   the project's owner to allow it. There is no time limit.
+ * - In managed mode without manual_confirm, a new image whose registration
+ *   waits for the owner is confirmed, since it reached the server with a
+ *   valid registration token. It stays, and keeps asking to register.
  * - The project and device tokens (`soto_proj_...`, `soto_dev_...`) of
  *   earlier releases still work compiled in. A device token is also stored
  *   once the server confirms that it belongs to this device. While a token
@@ -265,8 +268,9 @@ typedef struct {
                                         Clamped to [10, 86400]. */
     bool manual_confirm;           /**< Managed mode: true = the app calls
                                         simpleota_confirm(); false = the first
-                                        successful check-in confirms. Polling mode always
-                                        needs simpleota_confirm(). */
+                                        successful check-in confirms, or a registration
+                                        that waits for the owner's approval. Polling
+                                        mode always needs simpleota_confirm(). */
     bool disable_auto_reboot;      /**< true: the app calls simpleota_reboot_for_update(). */
 
     /** Pinned public keys for signed firmware, at most 2. Parsed at init,
@@ -363,7 +367,8 @@ esp_err_t simpleota_init(const simpleota_config_t *config);
 
 /**
  * Start the managed background task: check on the interval, apply what is
- * offered, confirm a trial on its first successful check-in (unless
+ * offered, confirm a trial on its first successful check-in or on a
+ * registration that waits for the owner's approval (unless
  * manual_confirm), and post reports. On a trial boot the confirm timeout
  * rolls back also without the task. Calling it again does nothing.
  *

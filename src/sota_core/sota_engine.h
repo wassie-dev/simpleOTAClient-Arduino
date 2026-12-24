@@ -71,7 +71,8 @@ typedef struct {
     uint32_t check_interval_s;  /**< 0: the default. */
     uint32_t confirm_timeout_s; /**< 0: the default. Clamped to [10, 86400]. */
     uint32_t http_timeout_ms;   /**< The transport's; sizes the watchdog margin. */
-    bool auto_confirm;          /**< A trial is confirmed by its first successful check-in. */
+    bool auto_confirm;          /**< A trial is confirmed by its first successful check-in, or
+                                     by a registration that waits for the owner's approval. */
     bool auto_reboot;           /**< apply() restarts after a successful flash. */
     bool rollback;              /**< Run new images as trials. */
     void *user;                 /**< Passed to sota_net.h and sota_app.h. */
@@ -98,6 +99,7 @@ typedef struct sota_engine {
     bool token_rejected;        /**< The stored token's last answer was a 401. */
     bool register_held;         /**< The last registration was answered without a new token, */
     uint32_t register_answered_ms; /**< at this time. */
+    bool approval_pending;      /**< The last registration waits for the owner's approval. */
     sota_outbox_t outbox;       /**< Guarded by sota_sys_lock(). */
     uint32_t report_failures;   /**< Report sends with no response this boot. */
     uint8_t net_failures;       /**< Managed steps in a row that failed on the network. */
@@ -136,8 +138,9 @@ void sota_engine_validate_boot(sota_engine_t *e);
 
 /** Check in, registering first when the device has no token of its own yet
  *  or its compiled-in token changed. True when an update is offered. Sends
- *  queued reports first, except during a trial, and confirms a trial when
- *  auto_confirm is set. */
+ *  queued reports first, except during a trial. With auto_confirm set, a
+ *  successful check-in confirms a trial, and so does a registration that
+ *  waits for the owner's approval. */
 bool sota_engine_check(sota_engine_t *e);
 
 /** Download, verify and flash the offer. Restarts on success when

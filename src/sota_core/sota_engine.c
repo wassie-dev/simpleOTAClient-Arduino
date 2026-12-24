@@ -563,6 +563,22 @@ static int check_in(sota_engine_t *e, char *resp, size_t cap, uint32_t *retry_af
     return status;
 }
 
+/* The server accepted the image's token: it boots, connects and
+ * authenticates. True when this confirmed a trial. */
+static bool auto_confirm(sota_engine_t *e)
+{
+    return e->in_trial && e->cfg.auto_confirm && sota_engine_confirm(e) == SOTA_CONFIRM_DONE;
+}
+
+/* A device that waits for the owner's approval cannot check in, so that
+ * answer confirms a trial in place of a check-in. */
+static int register_device(sota_engine_t *e, char *resp, size_t cap, uint32_t *retry_after_s)
+{
+    int status = sota_register(e, resp, cap, retry_after_s);
+    if (e->approval_pending) auto_confirm(e);
+    return status;
+}
+
 /* Register if needed and check in. A stored token the server refuses is
  * kept, and one registration tries to replace it. The confirm timeout is
  * served between any two requests, so its rollback waits for one at most. */
@@ -571,7 +587,7 @@ static int authenticate_and_check(sota_engine_t *e, char *resp, size_t cap,
 {
     int registered = 0;
     if (sota_register_due(e)) {
-        registered = sota_register(e, resp, cap, retry_after_s);
+        registered = register_device(e, resp, cap, retry_after_s);
         sota_engine_service(e);
     }
     if (!sota_token_bearer(e)) {
@@ -585,7 +601,7 @@ static int authenticate_and_check(sota_engine_t *e, char *resp, size_t cap,
         return status;
     }
     sota_engine_service(e);
-    registered = sota_register(e, resp, cap, retry_after_s);
+    registered = register_device(e, resp, cap, retry_after_s);
     if (e->token_rejected) return sota_http_transient(registered) ? registered : status;
     sota_engine_service(e);
     return check_in(e, resp, cap, retry_after_s);
@@ -615,10 +631,7 @@ bool sota_engine_check(sota_engine_t *e)
     }
     e->last_check_ok = true;
 
-    /* The server answered: the image boots, connects and authenticates. */
-    if (e->in_trial && e->cfg.auto_confirm && sota_engine_confirm(e) == SOTA_CONFIRM_DONE) {
-        send_reports(e);
-    }
+    if (auto_confirm(e)) send_reports(e);
     sota_token_check_answered(e, resp);
 
     /* The URL buffer only when there is an offer to put in it. */

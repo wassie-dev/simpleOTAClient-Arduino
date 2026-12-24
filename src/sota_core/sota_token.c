@@ -163,6 +163,10 @@ static bool take_answer(sota_engine_t *e, const char *resp)
             SOTA_LOGI("registered; the stored token stays");
         }
         return false;
+    case SOTA_REGISTER_WAITING:
+        e->approval_pending = true;
+        SOTA_LOGW("not registered (%s)", answer.status);
+        return false;
     case SOTA_REGISTER_REFUSED:
         SOTA_LOGW("not registered (%s)", answer.status[0] ? answer.status : "no status");
         return false;
@@ -184,6 +188,7 @@ int sota_register(sota_engine_t *e, char *resp, size_t cap, uint32_t *retry_afte
     }
     bool ok = status >= 200 && status < 300;
     if (!ok) SOTA_LOGW("registration failed (HTTP %d)", status);
+    e->approval_pending = false;
     bool got_token = ok && take_answer(e, resp);
     e->register_held = !got_token && !sota_http_transient(status);
     e->register_answered_ms = sota_sys_now_ms();

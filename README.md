@@ -56,7 +56,7 @@ Starting a new project? [simpleOTA-starter-arduino](https://github.com/wassie-de
 ## Features
 
 - **The same API as the ESP-IDF component:** `simpleota.h`, built from the same sources, so code that uses SimpleOTA moves between Arduino and ESP-IDF unchanged.
-- **One image for every device:** the firmware carries one registration token. Each device registers with it, gets a token of its own and keeps that in NVS. See [Tokens](#tokens).
+- **One image for every device:** the firmware carries one registration token. Each device registers with it, gets a token of its own and keeps that in NVS. Needs library 1.3.0 or newer. See [Tokens](#tokens).
 - **Managed or polling:** `simpleota_start()` runs the checks from the library's own task; or call `simpleota_check()` then `simpleota_apply()` yourself.
 - **Streaming download with on-the-fly SHA-256:** firmware is verified before the partition is committed; no second pass, no large RAM buffer.
 - **NVS build-number persistence:** the library reads and writes the SimpleOTA-assigned build number automatically.
@@ -108,6 +108,8 @@ lib_deps =
 ---
 
 ## Quick start
+
+> **Registration tokens need library 1.3.0 or newer.** The Library Manager may still install 1.2.0, and with 1.2.0 or older the server rejects a registration token. `SIMPLEOTA_API_VERSION_MINOR` in the installed `simpleota.h` must be 3 or higher. If it is lower or missing, update the library, or follow the [README of 1.2.0](https://github.com/wassie-dev/simpleOTAClient-Arduino/blob/v1.2.0/README.md#quick-start), which uses a project or device token.
 
 ### Managed mode
 
@@ -164,7 +166,7 @@ void loop() {
 
 ## Tokens
 
-Put your project's **registration token** (`soto_reg_...`) in `cfg.token`. Create one on the project page in the dashboard. It is the same for every device, so one image serves the whole fleet, and it can only register a device.
+With library 1.3.0 or newer ([how to check](#quick-start)), put your project's **registration token** (`soto_reg_...`) in `cfg.token`. Create one on the project page in the dashboard. It is the same for every device, so one image serves the whole fleet, and it can only register a device.
 
 On its first check a device registers, and the server answers with a **device token** of its own. The device stores that in NVS and uses it for every check-in and status report from then on. Never put a device token in new firmware.
 
@@ -174,8 +176,9 @@ On its first check a device registers, and the server answers with a **device to
 | A rollback | Kept |
 | A USB flash of an image with the same token, or with none | Kept |
 | A USB flash of an image with a different token | Dropped, so a device moved to another project never uses its old token there |
-| NVS erased, or the whole flash | Lost. The device registers again, and may first need your permission on the dashboard |
-| The server rejects the token (401) | Kept. The device asks to register again at each check |
+| NVS erased, or the whole flash | Lost. With a registration token in the image, the device registers again, and may first need your permission on the dashboard. With a project or device token in the image, it goes back to that one |
+| The server rejects the token (401), and the image carries a registration token | Kept. The device asks to register again when it checks in, at most once a minute while the server answers without a new token |
+| The server rejects the token (401), and the image carries a project or device token, or none | Kept and still used. The device does not register, so its check-ins fail until the server accepts that token again. See the [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) for how to recover it |
 
 A device that is not registered yet cannot check in: `simpleota_check()` returns `ESP_FAIL`, and the managed task tries again by itself. When the server answers without giving a token, the device asks again at a later check, at least a minute later, with no time limit.
 
@@ -189,9 +192,12 @@ Devices in the field move with one ordinary OTA update:
 
 1. Create the registration token on the dashboard **before** you upload the build.
 2. Put it in `cfg.token` in place of the project or device token, and build with library 1.3.0 or newer. Library 1.2.0 and earlier cannot register: they send the registration token with check-ins, and the server rejects it.
-3. Upload the build, and deploy it to one device or a small percentage first.
+3. Make sure the sketch confirms a new image only **after** a successful check-in. Managed mode does, unless you set `manual_confirm`. A polling sketch that calls `simpleota_confirm()` before `simpleota_check()`, as the 1.2.0 examples do, must change its loop as in [Polling mode](#polling-mode). With `manual_confirm`, make a check-in part of your health check, as in `examples/RollbackOTA`.
+4. Upload the build, and deploy it to one device or a small percentage first.
 
-A device's old token works until the device checks in with its new one after the trial, so an update that rolls back does not lock it out. An image that is confirmed only after a check-in also rolls back when the device cannot register within the confirm timeout. The [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) covers devices that share a token and devices whose token was revoked.
+Do not skip step 3. A sketch that confirms first keeps an image that cannot register. If the old token was only in the old image, no update can reach the device until it does register, and with a wrong or revoked registration token that takes a USB flash.
+
+A device's old token works until the device checks in with its new one after the trial, so an update that rolls back does not lock it out. With step 3 done, an image that cannot register within the confirm timeout rolls back too. The [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) covers devices that share a token and devices whose token was revoked.
 
 ---
 
@@ -329,7 +335,7 @@ To test against a local server, issue it a certificate from your own CA (for exa
 
 ### What the library cannot do for you
 
-- **Tokens can be read from flash.** The registration token is a plain string in the firmware image, and the device token is in NVS, so anyone who can read the flash can read both. With the registration token they can register devices in your project, up to your plan's limit, and get the builds you deploy to those; revoke it on the dashboard if it leaks, and devices that already registered keep working. The device token acts as that one device only. Never put a project token with API access in firmware. For a production fleet, consider [Flash Encryption](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/security/flash-encryption.html) (which, like Secure Boot, needs a build under ESP-IDF).
+- **Tokens can be read from flash.** The registration token is a plain string in the firmware image, and the device token is in NVS, so anyone who can read the flash can read both. The device token acts as that one device only. With the registration token they can register new devices in your project, up to your plan's limit, and get the builds you deploy to those. If they also know the ID of one of your devices, they can ask to register as that device. The default ID is the Wi-Fi MAC address, which is not a secret. A device that uses a token from registering or rotation, or whose token you revoked, is protected: it needs **Allow registration** from you. A device on a project token is not: no permission is asked. Nor is a device with its own device token compiled in, once a deployment offers it a build that can register: the first board to ask with its ID takes it over. If the registration token leaks, revoke it on the dashboard; devices that already registered keep working. Turning off **Accept new boards** only stops new devices. Never put a project token with API access in firmware. For a production fleet, consider [Flash Encryption](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/security/flash-encryption.html) (which, like Secure Boot, needs a build under ESP-IDF).
 - **Certificate expiry depends on the clock.** A device that has not set its time (for example over SNTP) cannot tell an expired certificate from a current one, and whether mbedTLS checks the dates at all is fixed when the Arduino core is built. Certificate revocation is never checked. The chain, the hostname and the trusted roots are always verified. The certificate bundle keeps each root's name and key only, so a root's own expiry and constraints are not checked.
 
 ### Signed firmware
@@ -567,8 +573,9 @@ The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the
 | Symptom | Likely cause |
 | --- | --- |
 | `simpleota_check()` returns `ESP_FAIL` | No response, an error status, or the device is not registered yet: no network, a bad token, or the server is down. Raise the [log level](#logging) and look for the `check:` line. |
-| The log says `not registered` | The server took the registration token but gave no device token, and the log shows its status. A device whose NVS was erased may need your permission on the dashboard. It asks again by itself, at its next check. |
-| Check-ins fail with HTTP 401 and a registration token | The library is 1.2.0 or older, or the registration token was revoked. |
+| The log says `not registered (...)`, and checks fail with HTTP 401 or 200 | The registration token works, so do not replace it. The server gave no device token, for the reason in brackets. `approval_required`: the device already has a token, or you revoked it. If you erased or reflashed this device, or revoked its token, click **Allow registration** on its dashboard page; if not, the request may come from another board that uses its ID. `registration_closed`: **Accept new boards** is off. `over_limit`: your plan has no room for a new device. The device asks again by itself at a later check. |
+| The log says `registration failed (HTTP 401)` | The server does not know the registration token, or it was revoked. Check `cfg.token`, or create a new registration token. |
+| Checks fail with HTTP 401, and the log has neither of those lines | The library is 1.2.0 or older and `cfg.token` is a registration token ([how to check](#quick-start)), or the server rejected a project or device token, compiled in or stored. A device asks to register at most once a minute, so watch the log for longer than that before you decide. |
 | `simpleota_check()` returns `ESP_OK` but never offers an update | No active deployment targets this device, or the build it reports is already the latest. The `check:` line shows the server's status. |
 | `update_begin_failed` | Partition table has no second OTA slot, or the OTA slot is too small for the firmware being applied. |
 | `SIMPLEOTA_CHECKSUM_FAIL` | The firmware object was replaced or corrupted on the server between the check and the download. |

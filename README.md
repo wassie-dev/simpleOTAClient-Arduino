@@ -339,7 +339,7 @@ To test against a local server, issue it a certificate from your own CA (for exa
   - The **device token** acts as that one device only.
   - With the **registration token** someone can register new devices in your project, up to your plan's limit, and get the builds you deploy to those.
   - If they also know the ID of one of your devices, they can ask to register as that device. The default ID is the Wi-Fi MAC address, which is not a secret. Whether they need your permission depends on the token the device uses:
-    - A token from registering or rotation, or one you revoked: they need **Allow registration** from you.
+    - A token the device got by registering or by rotation, or one you revoked: they need **Allow registration** from you.
     - A device token compiled into its firmware: they need it too, until you deploy a build that can register and the server offers it to that device. From then on, the first board to ask with that ID takes the device over.
     - A project token: they need no permission.
   - If the registration token leaks, revoke it on the dashboard. Devices that already registered keep working. Turning off **Accept new boards** only stops new devices.

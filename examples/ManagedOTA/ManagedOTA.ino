@@ -12,7 +12,7 @@
 static const char* WIFI_SSID = "your-ssid";
 static const char* WIFI_PASS = "your-password";
 
-static const char* SOTA_TOKEN = "soto_proj_xxxx";   // project or device token
+static const char* SOTA_TOKEN = "soto_reg_xxxx";   // the project's registration token
 
 // The version label of this image, shown on the dashboard. Bump it with each
 // build you upload to SimpleOTA.

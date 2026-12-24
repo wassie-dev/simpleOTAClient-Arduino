@@ -1,8 +1,12 @@
 // BasicOTA: the smallest polling integration.
 //
-// Brings up Wi-Fi, then once an hour confirms a running trial, checks for an
-// update and applies it. The library does not manage Wi-Fi or scheduling;
-// the sketch does.
+// Brings up Wi-Fi, then once an hour checks for an update and applies it. A
+// new image is confirmed once it has checked in. The library does not manage
+// Wi-Fi or scheduling; the sketch does.
+//
+// Every device runs this same image. On its first check it registers with
+// the registration token below, gets a token of its own and keeps that in
+// NVS for every later check.
 //
 // SimpleOTA assigns each build you upload its build number, and the library
 // keeps the running one in NVS: never pass your own version counter as the
@@ -16,11 +20,14 @@
 static const char* WIFI_SSID = "your-ssid";
 static const char* WIFI_PASS = "your-password";
 
-static const char* SOTA_TOKEN = "soto_proj_xxxx";   // project or device token
+static const char* SOTA_TOKEN = "soto_reg_xxxx";   // the project's registration token
 
 // The version label of this image, shown on the dashboard. Bump it with each
 // build you upload to SimpleOTA.
 #define FIRMWARE_VERSION "1.0.0"
+
+static const uint32_t CHECK_INTERVAL_MS = 3600UL * 1000UL;
+static const uint32_t TRIAL_RETRY_MS = 10UL * 1000UL;
 
 static void connectWiFi() {
     WiFi.mode(WIFI_STA);
@@ -57,16 +64,23 @@ void loop() {
         connectWiFi();
     }
 
+    bool update = false;
+    bool checkedIn = simpleota_check(&update) == ESP_OK;
+
     // A new image runs as a trial, and rolls back unless it is confirmed
     // within the confirm timeout (300 s by default). Confirm where you know
-    // the sketch works: here, Wi-Fi is up. Without a trial this does nothing.
-    simpleota_confirm();
+    // the sketch works: here, it has checked in. Until then, check again
+    // well within the timeout. The check after the confirm reports it.
+    if (simpleota_is_trial_boot()) {
+        if (checkedIn) simpleota_confirm();
+        delay(TRIAL_RETRY_MS);
+        return;
+    }
 
-    bool update = false;
-    if (simpleota_check(&update) == ESP_OK && update) {
+    if (update) {
         simpleota_result_t r = simpleota_apply();   // restarts on success
         Serial.printf("[app] update not installed (result %d)\n", (int)r);
     }
 
-    delay(3600UL * 1000UL);   // check again in an hour
+    delay(CHECK_INTERVAL_MS);
 }

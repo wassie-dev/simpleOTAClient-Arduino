@@ -15,6 +15,7 @@ Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wass
 - **Examples:** all six use a registration token. BasicOTA and AdvancedOTA confirm a new image only after it has checked in, and check every 10 seconds during a trial, because a sketch that waits an hour after a failed check misses the confirm timeout. If your polling sketch is based on an earlier version, change its loop the same way before you move devices to a registration token: an image that is confirmed without a check-in stays, even when it cannot register. RollbackOTA's health check now includes a successful check-in. AdvancedOTA now checks every hour instead of once, and reads its `device_id` from NVS, because every device runs the same image.
 - `simpleota_init()` accepts a missing token when the device has one stored.
 - Three new NVS keys, `sota_dev_tok`, `sota_tok_src` and `sota_upd_image`, which earlier releases ignore. The existing keys and the order they are written in do not change.
+- A `confirmed` or `rolled_back` report that the server answers with 401 for the stored device token stays queued until the server accepts the device's token. In 1.2.0 any HTTP response counted as delivered. This also applies to a device with a compiled-in device token, once that token is stored.
 - On a device with a stored token, an update that cannot be noted in NVS fails with `update_end_failed`.
 
 ### Upgrading

@@ -58,7 +58,8 @@ typedef enum {
 
 /** Strings are borrowed: they must outlive the engine. */
 typedef struct {
-    const char *token;          /**< Project or device token. */
+    const char *token;          /**< The compiled-in token (sota_token.h). NULL or
+                                     empty: only a stored device token. */
     const char *server_url;     /**< NULL: SOTA_DEFAULT_SERVER_URL. */
     sota_device_info_t device;  /**< Sent on every check-in. */
     const char *version_label;  /**< NULL: the stored one. */
@@ -86,6 +87,17 @@ typedef struct sota_engine {
     uint8_t num_keys;           /**< Keys pinned. */
 
     sota_state_t st;            /**< As stored, kept current. */
+    sota_tokens_t tokens;       /**< The device's own token, as stored. */
+    bool token_unsettled;       /**< Storage could not say whether a device token is
+                                     stored for the running image. None is used,
+                                     stored or dropped until it can. */
+    bool record_held;           /**< settle_boot() is not done with the trial record.
+                                     Guarded by sota_sys_lock(), as is confirmed. */
+    bool confirmed;             /**< A confirm left the held record to settle_boot(). */
+    bool token_undropped;       /**< A dropped token is still in storage. */
+    bool token_rejected;        /**< The stored token's last answer was a 401. */
+    bool register_held;         /**< The last registration was answered without a new token, */
+    uint32_t register_answered_ms; /**< at this time. */
     sota_outbox_t outbox;       /**< Guarded by sota_sys_lock(). */
     uint32_t report_failures;   /**< Report sends with no response this boot. */
     uint8_t net_failures;       /**< Managed steps in a row that failed on the network. */
@@ -106,10 +118,11 @@ typedef struct sota_engine {
     volatile bool timeout_pending; /**< The confirm timeout fired, not handled yet. */
 } sota_engine_t;
 
-/** Set up an engine. No storage or network access. False for a token or
- *  project id with control characters, an unusable server URL, or while
- *  another engine is set up: a device has one trial record, so it runs one
- *  engine until sota_engine_deinit(). */
+/** Set up an engine. No network access, and no storage access unless the
+ *  token is missing. False for a missing token when no device token is
+ *  stored, a token or project id with control characters, an unusable
+ *  server URL, or while another engine is set up: a device has one trial
+ *  record, so it runs one engine until sota_engine_deinit(). */
 bool sota_engine_init(sota_engine_t *e, const sota_config_t *cfg);
 
 /** Pin an Ed25519 public key (PEM). key_id may be NULL. False when the
@@ -121,8 +134,10 @@ bool sota_engine_add_key(sota_engine_t *e, const char *key_id, const char *pem);
  *  queue its report, or roll back. Runs once; check() and apply() call it. */
 void sota_engine_validate_boot(sota_engine_t *e);
 
-/** Check in. True when an update is offered. Sends queued reports first,
- *  except during a trial, and confirms a trial when auto_confirm is set. */
+/** Check in, registering first when the device has no token of its own yet
+ *  or its compiled-in token changed. True when an update is offered. Sends
+ *  queued reports first, except during a trial, and confirms a trial when
+ *  auto_confirm is set. */
 bool sota_engine_check(sota_engine_t *e);
 
 /** Download, verify and flash the offer. Restarts on success when

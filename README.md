@@ -176,7 +176,7 @@ On its first check a device registers, and the server answers with a **device to
 | A rollback | Kept |
 | A USB flash of an image with the same token, or with none | Kept |
 | A USB flash of an image with a different token | Dropped, so a device moved to another project never uses its old token there |
-| NVS erased, or the whole flash | Lost. With a registration token in the image, the device registers again, and may first need your permission on the dashboard. With a project or device token in the image, it goes back to that one |
+| NVS erased, or the whole flash | Lost. With a registration token in the image, the device asks to register again, and waits for your permission on the dashboard if the project already has it. With a project or device token in the image, it goes back to that one |
 | The server rejects the token (401), and the image carries a registration token | Kept. The device asks to register again when it checks in. How often is described below |
 | The server rejects the token (401), and the image carries a project or device token, or none | Kept and still used. The device does not register, so its check-ins fail until the server accepts that token again. See the [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) for how to recover it |
 
@@ -190,14 +190,21 @@ Compiled-in **project and device tokens** (`soto_proj_...`, `soto_dev_...`) from
 
 Devices in the field move with one ordinary OTA update:
 
-1. Create the registration token on the dashboard **before** you upload the build.
+1. Create the registration token on the dashboard.
 2. Put it in `cfg.token` in place of the project or device token, and build with library 1.3.0 or newer. Library 1.2.0 and earlier cannot register: they send the registration token with check-ins, and the server rejects it.
 3. Make sure the sketch confirms a new image only **after** a successful check-in. In managed mode the library confirms at the right time, unless you set `manual_confirm`. A polling sketch that calls `simpleota_confirm()` before `simpleota_check()`, as the 1.2.0 examples do, must change its loop as in [Polling mode](#polling-mode). With `manual_confirm`, make a check-in part of your health check, as in `examples/RollbackOTA`.
 4. Upload the build, and deploy it to one device or a small percentage first.
 
 Do not skip step 3. A sketch that confirms first keeps an image that cannot register. If the old token was only in the old image, no update can reach the device until it does register, and with a wrong or revoked registration token that takes a USB flash.
 
-A device's old token works until the device checks in with its new one after the trial, so an update that rolls back does not lock it out. With step 3 done, an image rolls back too when it cannot check in within the confirm timeout, because it has no stored token and cannot register. The exception is managed mode without `manual_confirm`: when the server answers `approval_required`, the device keeps the new image and asks again until you click **Allow registration**. In polling mode, or with a check-in in your own health check, a device that waits for your approval longer than the confirm timeout rolls back. A device that already has a stored token checks in with that one, and registers after the trial. The [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) covers devices that share a token and devices whose token was revoked.
+**A device that the project already has waits for you.** Releases up to 1.2.0 never stored a device token, and the new image no longer contains the old one. So a device that moves from one of them cannot show the server that it is that device, whether it used a project token or a device token. The same goes for a device on 1.3.0 or newer that still uses a project token. The server answers `approval_required`, and the request appears on the project page under **Boards asking to register**. Check it (see [Troubleshooting](#troubleshooting)), then click **Allow selected** there, or **Allow registration** on the device's page. How long you have depends on how the sketch confirms:
+
+- In managed mode without `manual_confirm`, the device keeps the new image while it waits, so you can allow it whenever the request appears. It gets no updates until it has registered. After you allow it, it can take up to about `check_interval_s` until it asks again.
+- In polling mode, or with a check-in in your own health check, the device rolls back if you have not allowed it before the confirm timeout. It then checks in with its old token again.
+
+Two kinds of device do not wait. One whose ID the project does not have yet registers as a new device while **Accept new boards** is on. One that already has a stored token, because it ran 1.3.0 or newer with a registration token or its own device token, checks in with the stored one. After the trial it registers by showing that token, and keeps it.
+
+A device's old token works until the device checks in with its new one after the trial, so an update that rolls back does not lock it out. With step 3 done, an image that cannot register for another reason, such as a revoked registration token, rolls back in every mode, unless the device has a stored token to check in with. The [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) covers devices that share a token and devices whose token was revoked.
 
 ---
 
@@ -338,10 +345,7 @@ To test against a local server, issue it a certificate from your own CA (for exa
 - **Tokens can be read from flash.** The registration token is a plain string in the firmware image, and the device token is in NVS, so anyone who can read the flash can read both. Never put a project token with API access in firmware. For a production fleet, consider [Flash Encryption](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/security/flash-encryption.html) (which, like Secure Boot, needs a build under ESP-IDF).
   - The **device token** acts as that one device only.
   - With the **registration token** someone can register new devices in your project, up to your plan's limit, and get the builds you deploy to those.
-  - If they also know the ID of one of your devices, they can ask to register as that device. The default ID is the Wi-Fi MAC address, which is not a secret. Whether they need your permission depends on the token the device uses:
-    - A token the device got by registering or by rotation, or one you revoked: they need **Allow registration** from you.
-    - A device token compiled into its firmware: they need it too, until you deploy a build that can register and the server offers it to that device. From then on, the first board to ask with that ID takes the device over.
-    - A project token: they need no permission.
+  - If they also know the ID of one of your devices, they can ask to register as that device. The default ID is the Wi-Fi MAC address, which is not a secret. They then wait until you click **Allow registration**, whatever token the device uses. While your permission is open, the first board to ask with that ID gets the token, so check a request before you allow it. The same goes for a newly registered device until its first check-in.
   - If the registration token leaks, revoke it on the dashboard. Devices that already registered keep working. Turning off **Accept new boards** only stops new devices.
 - **Certificate expiry depends on the clock.** A device that has not set its time (for example over SNTP) cannot tell an expired certificate from a current one, and whether mbedTLS checks the dates at all is fixed when the Arduino core is built. Certificate revocation is never checked. The chain, the hostname and the trusted roots are always verified. The certificate bundle keeps each root's name and key only, so a root's own expiry and constraints are not checked.
 
@@ -471,7 +475,7 @@ If you never call it, every update rolls back.
 
 The managed task confirms the trial on its first successful check-in, which proves boot, connectivity, TLS, token auth and server reachability. No sketch code is needed.
 
-A registration answered with `approval_required` confirms the trial too, because the image reached the server with a valid registration token. The device stays on the new image and keeps asking to register. Until you click **Allow registration** it cannot check in, so it gets no updates, and its `confirmed` report is sent once it has a token. No other answer without a token confirms a trial.
+A registration answered with `approval_required` confirms the trial too, because the image reached the server with a valid registration token. The device stays on the new image and keeps asking to register. Until you click **Allow registration** it cannot check in, so it gets no updates, and its `confirmed` report is sent once it has a token. After you allow it, it can take up to about `check_interval_s` until it asks again. No other answer without a token confirms a trial.
 
 To confirm after your own health check instead:
 
@@ -582,7 +586,7 @@ The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the
 | Symptom | Likely cause |
 | --- | --- |
 | `simpleota_check()` returns `ESP_FAIL` | No response, an error status, or the device is not registered yet: no network, a bad token, or the server is down. Raise the [log level](#logging) and look for the `check:` line. |
-| The log says `not registered (approval_required)`, and checks fail with HTTP 401 or 200 | The registration token works, so do not replace it. The server already knows this device ID, and the device has a token there or you revoked it, so you decide. This also happens to a device you are moving over the air, for example when it used a project token but also has a device token, or when the build was uploaded before the registration token was created. Click **Allow registration** on the device's dashboard page only if you erased or reflashed this device, or checked on the device itself that it runs a build with a registration token. Otherwise the request may come from another board that uses its ID. |
+| The log says `not registered (approval_required)`, and checks fail with HTTP 401 or 200 | The registration token works, so do not replace it. The project already has a device with this ID, and this one did not show that device's current token, so it waits for you. That is expected when its NVS was erased, when it was flashed over USB with another token, when you revoked its token, or when it [moved over the air](#moving-devices-to-a-registration-token) from 1.2.0 or older. Click **Allow registration** on the device's dashboard page only if you erased or reflashed this device, or checked on the device itself that it runs a build with a registration token. Otherwise the request may come from another board that uses its ID, so click **Refuse**. A device that you refused gets the same answer each time it asks. |
 | The log says `not registered (...)` with another status | The registration token works, so do not replace it. `registration_closed`: the device is new, and **Accept new boards** is off. `over_limit`: the device is new, and your plan has no room for it. `device_inactive`: the device is deactivated on the dashboard. `device_id_required`: `cfg.device_id` is blank or longer than 64 characters. The device asks again by itself at a later check. |
 | The log says `registration failed (HTTP 401)` | The server does not know the registration token, or it was revoked. Check `cfg.token`, or create a new registration token. |
 | The log says `registration failed` with another number | This says nothing about the registration token. `-1`: usually no response, so check the network and TLS trust. `404`: the server at `cfg.base_url` has no registration endpoint. `408`, `429` or `5xx`: the server is busy or down, and the device tries again. |

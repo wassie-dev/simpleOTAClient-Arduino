@@ -113,7 +113,7 @@ lib_deps =
 
 ### Managed mode
 
-The library's own task checks on an interval, installs updates, and confirms each new image on its first successful check-in. The sketch's `loop()` is untouched.
+The library's own task checks on an interval, installs updates, and confirms each new image on its first successful check-in, or when its registration waits for your approval (see [Managed mode](#managed-mode-1)). The sketch's `loop()` is untouched.
 
 ```cpp
 #include <WiFi.h>
@@ -192,12 +192,12 @@ Devices in the field move with one ordinary OTA update:
 
 1. Create the registration token on the dashboard **before** you upload the build.
 2. Put it in `cfg.token` in place of the project or device token, and build with library 1.3.0 or newer. Library 1.2.0 and earlier cannot register: they send the registration token with check-ins, and the server rejects it.
-3. Make sure the sketch confirms a new image only **after** a successful check-in. Managed mode does, unless you set `manual_confirm`. A polling sketch that calls `simpleota_confirm()` before `simpleota_check()`, as the 1.2.0 examples do, must change its loop as in [Polling mode](#polling-mode). With `manual_confirm`, make a check-in part of your health check, as in `examples/RollbackOTA`.
+3. Make sure the sketch confirms a new image only **after** a successful check-in. In managed mode the library confirms at the right time, unless you set `manual_confirm`. A polling sketch that calls `simpleota_confirm()` before `simpleota_check()`, as the 1.2.0 examples do, must change its loop as in [Polling mode](#polling-mode). With `manual_confirm`, make a check-in part of your health check, as in `examples/RollbackOTA`.
 4. Upload the build, and deploy it to one device or a small percentage first.
 
 Do not skip step 3. A sketch that confirms first keeps an image that cannot register. If the old token was only in the old image, no update can reach the device until it does register, and with a wrong or revoked registration token that takes a USB flash.
 
-A device's old token works until the device checks in with its new one after the trial, so an update that rolls back does not lock it out. With step 3 done, an image rolls back too when it cannot check in within the confirm timeout, because it has no stored token and cannot register. A device that already has a stored token checks in with that one, and registers after the trial. The [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) covers devices that share a token and devices whose token was revoked.
+A device's old token works until the device checks in with its new one after the trial, so an update that rolls back does not lock it out. With step 3 done, an image rolls back too when it cannot check in within the confirm timeout, because it has no stored token and cannot register. The exception is managed mode without `manual_confirm`: when the server answers `approval_required`, the device keeps the new image and asks again until you click **Allow registration**. In polling mode, or with a check-in in your own health check, a device that waits for your approval longer than the confirm timeout rolls back. A device that already has a stored token checks in with that one, and registers after the trial. The [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) covers devices that share a token and devices whose token was revoked.
 
 ---
 
@@ -461,7 +461,7 @@ While a trial is running, no further update is downloaded: the other slot holds 
 
 ### Polling mode
 
-You must call `simpleota_confirm()` yourself, *after* the sketch has proven it can do real work. Check in first: a successful check proves connectivity, TLS and the device's token, so an image that can no longer reach SimpleOTA rolls back instead of staying on a device that cannot be updated.
+You must call `simpleota_confirm()` yourself, *after* the sketch has proven it can do real work. Check in first: a successful check proves connectivity, TLS and the device's token, so an image that can no longer reach SimpleOTA rolls back instead of staying on a device that cannot be updated. A device that waits for your approval to register has not checked in, so it rolls back too unless you allow it within the confirm timeout.
 
 While `simpleota_is_trial_boot()` is true, check again every few seconds, as in the [quick start](#polling-mode) and `examples/BasicOTA`. A sketch that waits an hour after one failed check misses the confirm timeout, and a healthy update rolls back. The `confirmed` report goes out with the first check after the confirm, so keep that one quick too.
 
@@ -470,6 +470,8 @@ If you never call it, every update rolls back.
 ### Managed mode
 
 The managed task confirms the trial on its first successful check-in, which proves boot, connectivity, TLS, token auth and server reachability. No sketch code is needed.
+
+A registration answered with `approval_required` confirms the trial too, because the image reached the server with a valid registration token. The device stays on the new image and keeps asking to register. Until you click **Allow registration** it cannot check in, so it gets no updates, and its `confirmed` report is sent once it has a token. No other answer without a token confirms a trial.
 
 To confirm after your own health check instead:
 
@@ -482,7 +484,7 @@ if (simpleota_is_trial_boot() && applicationHealthy()) {
 }
 ```
 
-Include a successful check-in in your health check: without one, an image that cannot register or check in is kept, and no update can reach it. See `examples/RollbackOTA` for the full pattern.
+Include a successful check-in in your health check: without one, an image that cannot register or check in is kept, and no update can reach it. With `manual_confirm`, `approval_required` does not confirm the trial. See `examples/RollbackOTA` for the full pattern.
 
 ### Cellular and other high-latency transports
 
@@ -559,7 +561,7 @@ For mixed schemes in one fleet, set [`partition_profile`](https://wassie-dev.git
 
 ## Footprint
 
-The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the ESP32 is 63,792 bytes larger than with 1.0.0 on Arduino-ESP32 2.0.17, and 68,820 bytes larger on 3.3.0, about the size of the bundle. 1.2.0 adds about 1.5 KB to BasicOTA over 1.0.1 (1,500 bytes on the ESP32, 1,626 on the ESP32-C6, Arduino-ESP32 3.3.0). 1.3.0 adds another 4,260 bytes (ESP32, Arduino-ESP32 3.3.12). Building with `-DSIMPLEOTA_DISABLE_SIGNED_UPDATES` leaves the Ed25519 verifier out: BasicOTA for the ESP32 is 14,552 bytes smaller. The library uses `esp_http_client`, not `HTTPClient`, so a sketch that also uses `HTTPClient` links both HTTP stacks, about 23 KB more than it would with one. mbedTLS is shared.
+The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the ESP32 is 63,792 bytes larger than with 1.0.0 on Arduino-ESP32 2.0.17, and 68,820 bytes larger on 3.3.0, about the size of the bundle. 1.2.0 adds about 1.5 KB to BasicOTA over 1.0.1 (1,500 bytes on the ESP32, 1,626 on the ESP32-C6, Arduino-ESP32 3.3.0). 1.3.0 adds another 4,404 bytes (ESP32, Arduino-ESP32 3.3.12). Building with `-DSIMPLEOTA_DISABLE_SIGNED_UPDATES` leaves the Ed25519 verifier out: BasicOTA for the ESP32 is 14,552 bytes smaller. The library uses `esp_http_client`, not `HTTPClient`, so a sketch that also uses `HTTPClient` links both HTTP stacks, about 23 KB more than it would with one. mbedTLS is shared.
 
 ---
 

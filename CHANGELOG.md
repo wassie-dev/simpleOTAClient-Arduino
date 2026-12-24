@@ -2,12 +2,13 @@
 
 ## 1.3.0 (unreleased)
 
-Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wassie-dev/simpleOTAClient-core) 1.3.0 (ae00373). API 1.3 (`SIMPLEOTA_API_VERSION_MINOR` is 3): additions only. A sketch written for 1.2.0 builds unchanged, and compiled-in project and device tokens keep working for check-ins.
+Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wassie-dev/simpleOTAClient-core) 1.3.0 (133f0b0). API 1.3 (`SIMPLEOTA_API_VERSION_MINOR` is 3): additions only. A sketch written for 1.2.0 builds unchanged, and compiled-in project and device tokens keep working for check-ins.
 
 ### Added
 
 - **Registration tokens.** `cfg.token` takes the project's registration token (`soto_reg_...`), the same for every device. A device registers with it on its first check, stores the device token the server answers with in NVS, and uses that for check-ins and status reports. No device token is compiled into the firmware. See the README's *Tokens* section.
 - The stored token survives every OTA update and rollback. A USB flash of an image with a different token drops it, and erasing NVS loses it: the device then registers again, which may need your permission on the dashboard.
+- In managed mode without `manual_confirm`, a registration answered with `approval_required` confirms a new image, as a successful check-in does. The device stays on that image and keeps asking to register until you allow it, and its `confirmed` report is sent once it has a token. No other answer without a token confirms a trial, and polling sketches still confirm for themselves.
 - A compiled-in device token is stored once the server confirms that it belongs to the device. From then on the device uses the stored token, also after the server rotates it.
 
 ### Changed
@@ -25,7 +26,7 @@ Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wass
 
 ### Footprint
 
-BasicOTA for the ESP32 is 4,260 bytes larger than with 1.2.0, on Arduino-ESP32 3.3.12.
+BasicOTA for the ESP32 is 4,404 bytes larger than with 1.2.0, on Arduino-ESP32 3.3.12.
 
 ## 1.2.0
 

@@ -1,9 +1,10 @@
 // RollbackOTA: managed updates, confirmed by the sketch's own health check.
 //
 // By default the managed task confirms a new image on its first successful
-// check-in. Here the sketch confirms it instead, once its own health check
-// passes. If that does not happen within the confirm timeout, the device
-// goes back to the previous image.
+// check-in, or when its registration waits for your approval. Here the
+// sketch confirms it instead, once its own health check passes. If that does
+// not happen within the confirm timeout, the device goes back to the
+// previous image, also while it waits for your approval.
 //
 // Use this when:
 //   - your firmware does more than talk to SimpleOTA (sensors, actuators,

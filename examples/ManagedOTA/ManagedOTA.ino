@@ -40,7 +40,8 @@ void setup() {
 
     // Every new image runs as a trial. In managed mode the task confirms it
     // on its first successful check-in, which proves boot, connectivity, TLS
-    // and the token. To confirm after your own health check instead, set
+    // and the token, or when its registration waits for your approval. To
+    // confirm after your own health check instead, set
     // cfg.manual_confirm = true and call simpleota_confirm(): see
     // examples/RollbackOTA.
     simpleota_config_t cfg = {};

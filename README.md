@@ -200,7 +200,7 @@ Do not skip step 3. A sketch that confirms first keeps an image that cannot regi
 **A device that the project already has waits for you.** Releases up to 1.2.0 never stored a device token, and the new image no longer contains the old one. So a device that moves from one of them cannot show the server that it is that device, whether it used a project token or a device token. The same goes for a device on 1.3.0 or newer that still uses a project token. The server answers `approval_required`, and the request appears on the project page under **Boards asking to register**. Check it (see [Troubleshooting](#troubleshooting)), then click **Allow selected** there, or **Allow registration** on the device's page. How long you have depends on how the sketch confirms:
 
 - In managed mode without `manual_confirm`, the device keeps the new image while it waits, so you can allow it whenever the request appears. It gets no updates until it has registered. After you allow it, it can take up to about `check_interval_s` until it asks again.
-- In polling mode, or with a check-in in your own health check, the device rolls back if you have not allowed it before the confirm timeout. It then checks in with its old token again.
+- In polling mode, or with a check-in in your own health check, the device rolls back unless you allow it early enough for it to ask again and check in before the confirm timeout. It asks about once a minute. After a rollback it checks in with its old token again. A permission that came too late stays open, so the device can use it the next time it gets the new image.
 
 Two kinds of device do not wait. One whose ID the project does not have yet registers as a new device while **Accept new boards** is on. One that already has a stored token, because it ran 1.3.0 or newer with a registration token or its own device token, checks in with the stored one. After the trial it registers by showing that token, and keeps it.
 
@@ -465,7 +465,7 @@ While a trial is running, no further update is downloaded: the other slot holds 
 
 ### Polling mode
 
-You must call `simpleota_confirm()` yourself, *after* the sketch has proven it can do real work. Check in first: a successful check proves connectivity, TLS and the device's token, so an image that can no longer reach SimpleOTA rolls back instead of staying on a device that cannot be updated. A device that waits for your approval to register has not checked in, so it rolls back too unless you allow it within the confirm timeout.
+You must call `simpleota_confirm()` yourself, *after* the sketch has proven it can do real work. Check in first: a successful check proves connectivity, TLS and the device's token, so an image that can no longer reach SimpleOTA rolls back instead of staying on a device that cannot be updated. A device that waits for your approval to register has not checked in, so it rolls back too unless you allow it early enough for it to ask again and check in before the confirm timeout. It asks about once a minute.
 
 While `simpleota_is_trial_boot()` is true, check again every few seconds, as in the [quick start](#polling-mode) and `examples/BasicOTA`. A sketch that waits an hour after one failed check misses the confirm timeout, and a healthy update rolls back. The `confirmed` report goes out with the first check after the confirm, so keep that one quick too.
 

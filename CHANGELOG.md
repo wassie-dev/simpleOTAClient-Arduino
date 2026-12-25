@@ -2,7 +2,7 @@
 
 ## 1.3.0 (unreleased)
 
-Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wassie-dev/simpleOTAClient-core) 1.3.0 (133f0b0). API 1.3 (`SIMPLEOTA_API_VERSION_MINOR` is 3): additions only. A sketch written for 1.2.0 builds unchanged, and compiled-in project and device tokens keep working for check-ins.
+Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wassie-dev/simpleOTAClient-core) 1.3.0 (1ff04ab). API 1.3 (`SIMPLEOTA_API_VERSION_MINOR` is 3): additions only. A sketch written for 1.2.0 builds unchanged, and compiled-in project and device tokens keep working for check-ins.
 
 ### Added
 

@@ -1,9 +1,10 @@
 // RollbackOTA: managed updates, confirmed by the sketch's own health check.
 //
 // By default the managed task confirms a new image on its first successful
-// check-in. Here the sketch confirms it instead, once its own health check
-// passes. If that does not happen within the confirm timeout, the device
-// goes back to the previous image.
+// check-in, or when its registration waits for your approval. Here the
+// sketch confirms it instead, once its own health check passes. If that does
+// not happen within the confirm timeout, the device goes back to the
+// previous image, also while it waits for your approval.
 //
 // Use this when:
 //   - your firmware does more than talk to SimpleOTA (sensors, actuators,
@@ -19,16 +20,27 @@
 static const char* WIFI_SSID = "your-ssid";
 static const char* WIFI_PASS = "your-password";
 
-static const char* SOTA_TOKEN = "soto_proj_xxxx";
+static const char* SOTA_TOKEN = "soto_reg_xxxx";   // the project's registration token
 
 #define FIRMWARE_VERSION "1.0.0"
 
 static bool wifiUp(void*) { return WiFi.status() == WL_CONNECTED; }
 
+static volatile bool checkedIn = false;
+
+// Runs on the OTA task: keep it short. Both events follow a check-in the
+// server accepted, so the device has a token that works.
+static void onOtaEvent(const simpleota_event_t* e, void*) {
+    if (e->id == SIMPLEOTA_EVENT_CHECK_DONE || e->id == SIMPLEOTA_EVENT_UPDATE_AVAILABLE) {
+        checkedIn = true;
+    }
+}
+
 // Stand-in for your health check (an MQTT round trip, a sane sensor
-// reading, ...). True once everything looks healthy.
+// reading, ...). True once everything looks healthy. Keep the check-in in
+// it: an image that cannot check in cannot be updated either.
 static bool applicationHealthy() {
-    return WiFi.status() == WL_CONNECTED;
+    return checkedIn && WiFi.status() == WL_CONNECTED;
 }
 
 void setup() {
@@ -43,6 +55,7 @@ void setup() {
     cfg.version_label = FIRMWARE_VERSION;
     cfg.check_interval_s = 3600;
     cfg.is_connected = wifiUp;
+    cfg.event_cb = onOtaEvent;
     // The sketch confirms, not the first check-in.
     cfg.manual_confirm = true;
     // Seconds from boot to confirm. Cover your worst-case boot-to-healthy

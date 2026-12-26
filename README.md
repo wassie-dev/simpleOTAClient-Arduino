@@ -4,7 +4,7 @@
 
 ![Platform: ESP32](https://img.shields.io/badge/platform-ESP32-blue)
 ![Framework: Arduino](https://img.shields.io/badge/framework-Arduino-teal)
-![Version: 1.2.0](https://img.shields.io/badge/version-1.2.0-green)
+![Version: 1.3.0](https://img.shields.io/badge/version-1.3.0-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 Integrates your ESP32 project with SimpleOTA in a few lines: check for an update, stream and flash it with on-the-fly SHA-256 verification, and let the library handle all the protocol bookkeeping. The application owns Wi-Fi and decides when to check; this library does the rest.
@@ -31,6 +31,8 @@ Starting a new project? [simpleOTA-starter-arduino](https://github.com/wassie-de
 - [Quick start](#quick-start)
   - [Managed mode](#managed-mode)
   - [Polling mode](#polling-mode)
+- [Tokens](#tokens)
+  - [Moving devices to a registration token](#moving-devices-to-a-registration-token)
 - [Build numbers](#build-numbers)
 - [API reference](#api-reference)
 - [Build options](#build-options)
@@ -54,6 +56,7 @@ Starting a new project? [simpleOTA-starter-arduino](https://github.com/wassie-de
 ## Features
 
 - **The same API as the ESP-IDF component:** `simpleota.h`, built from the same sources, so code that uses SimpleOTA moves between Arduino and ESP-IDF unchanged.
+- **One image for every device:** the firmware carries one registration token. Each device registers with it, gets a token of its own and keeps that in NVS. Needs library 1.3.0 or newer. See [Tokens](#tokens).
 - **Managed or polling:** `simpleota_start()` runs the checks from the library's own task; or call `simpleota_check()` then `simpleota_apply()` yourself.
 - **Streaming download with on-the-fly SHA-256:** firmware is verified before the partition is committed; no second pass, no large RAM buffer.
 - **NVS build-number persistence:** the library reads and writes the SimpleOTA-assigned build number automatically.
@@ -106,9 +109,11 @@ lib_deps =
 
 ## Quick start
 
+> **Registration tokens need library 1.3.0 or newer.** The Library Manager may still install 1.2.0, and with 1.2.0 or older the server rejects a registration token. `SIMPLEOTA_API_VERSION_MINOR` in the installed `simpleota.h` must be 3 or higher. If it is lower or missing, update the library, or follow the [README of 1.2.0](https://github.com/wassie-dev/simpleOTAClient-Arduino/blob/v1.2.0/README.md#quick-start), which uses a project or device token.
+
 ### Managed mode
 
-The library's own task checks on an interval, installs updates, and confirms each new image on its first successful check-in. The sketch's `loop()` is untouched.
+The library's own task checks on an interval, installs updates, and confirms each new image on its first successful check-in, or when its registration waits for your approval (see [Managed mode](#managed-mode-1)). The sketch's `loop()` is untouched.
 
 ```cpp
 #include <WiFi.h>
@@ -121,7 +126,7 @@ void setup() {
     WiFi.begin("your-ssid", "your-password");
 
     simpleota_config_t cfg = {};
-    cfg.token = "soto_proj_xxxx";        // project or device token
+    cfg.token = "soto_reg_xxxx";         // the project's registration token
     cfg.version_label = "1.0.0";         // shown on the dashboard
     cfg.is_connected = wifiUp;           // the task waits for an IP
     if (simpleota_init(&cfg) != ESP_OK || simpleota_start() != ESP_OK) {
@@ -138,21 +143,68 @@ Call `simpleota_init()` early in `setup()`: on the first boot of an update it st
 
 ### Polling mode
 
-The sketch runs the checks from its own loop, and confirms a new image itself once it works:
+The sketch runs the checks from its own loop, and confirms a new image itself once it has checked in:
 
 ```cpp
 void loop() {
     if (WiFi.status() != WL_CONNECTED) connectWiFi();
-    simpleota_confirm();                 // does nothing without a trial
     bool update = false;
-    if (simpleota_check(&update) == ESP_OK && update) {
-        simpleota_apply();               // restarts on success
+    bool checkedIn = simpleota_check(&update) == ESP_OK;
+    if (simpleota_is_trial_boot()) {     // the first boot of an update
+        if (checkedIn) simpleota_confirm();
+        delay(10UL * 1000UL);            // an hour would miss the confirm timeout
+        return;
     }
+    if (update) simpleota_apply();       // restarts on success
     delay(3600UL * 1000UL);
 }
 ```
 
 `examples/BasicOTA` is the complete sketch. In polling mode, an update that is never confirmed rolls back after the confirm timeout.
+
+---
+
+## Tokens
+
+With library 1.3.0 or newer ([how to check](#quick-start)), put your project's **registration token** (`soto_reg_...`) in `cfg.token`. Create one on the project page in the dashboard. It is the same for every device, so one image serves the whole fleet, and it can only register a device.
+
+On its first check a device registers, and the server answers with a **device token** of its own. The device stores that in NVS and uses it for every check-in and status report from then on. Never put a device token in new firmware.
+
+| Situation | What happens to the stored device token |
+| --- | --- |
+| An OTA update, whatever token the new image carries, or none | Kept. An image with a different registration token registers again, outside a trial, and the server decides whether the device keeps its token or gets a new one |
+| A rollback | Kept |
+| A USB flash of an image with the same token, or with none | Kept |
+| A USB flash of an image with a different token | Dropped, so a device moved to another project never uses its old token there |
+| NVS erased, or the whole flash | Lost. With a registration token in the image, the device asks to register again, and waits for your permission on the dashboard if the project already has it. With a project or device token in the image, it goes back to that one |
+| The server rejects the token (401), and the image carries a registration token | Kept. The device asks to register again when it checks in. How often is described below |
+| The server rejects the token (401), and the image carries a project or device token, or none | Kept and still used. The device does not register, so its check-ins fail until the server accepts that token again. See the [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) for how to recover it |
+
+A device that is not registered yet cannot check in: `simpleota_check()` returns `ESP_FAIL`, and the managed task tries again by itself. When the server answers without giving a token, the device waits at least a minute before a later check asks again, with no time limit. That minute does **not** apply when the server does not respond, or answers 408, 429 or 5xx: then every check asks again. The managed task spaces its checks out by itself. A polling sketch must space out its own calls to `simpleota_check()`.
+
+Devices register under their `device_id`, the Wi-Fi MAC address by default. If you set your own, it must differ on every unit: read it from storage, as `examples/AdvancedOTA` does, and do not compile it in.
+
+Compiled-in **project and device tokens** (`soto_proj_...`, `soto_dev_...`) from earlier releases keep working for check-ins. A compiled-in device token is also stored once the server confirms that it belongs to the device. While a device has a stored token, it uses that one instead of a compiled-in project or device token.
+
+### Moving devices to a registration token
+
+Devices in the field move with one ordinary OTA update:
+
+1. Create the registration token on the dashboard.
+2. Put it in `cfg.token` in place of the project or device token, and build with library 1.3.0 or newer. Library 1.2.0 and earlier cannot register: they send the registration token with check-ins, and the server rejects it.
+3. Make sure the sketch confirms a new image only **after** a successful check-in. In managed mode the library confirms at the right time, unless you set `manual_confirm`. A polling sketch that calls `simpleota_confirm()` before `simpleota_check()`, as the 1.2.0 examples do, must change its loop as in [Polling mode](#polling-mode). With `manual_confirm`, make a check-in part of your health check, as in `examples/RollbackOTA`.
+4. Upload the build, and deploy it to one device or a small percentage first.
+
+Do not skip step 3. A sketch that confirms first keeps an image that cannot register. If the old token was only in the old image, no update can reach the device until it does register, and with a wrong or revoked registration token that takes a USB flash.
+
+**A device that the project already has waits for you.** Releases up to 1.2.0 never stored a device token, and the new image no longer contains the old one. So a device that moves from one of them cannot show the server that it is that device, whether it used a project token or a device token. The same goes for a device on 1.3.0 or newer that still uses a project token. The server answers `approval_required`, and the device is marked **Waiting to register** in the **Devices** list. Check the request (see [Troubleshooting](#troubleshooting)), then select the device in the list and click **Allow registration**, or do that on the device's page. How long you have depends on how the sketch confirms:
+
+- In managed mode without `manual_confirm`, the device keeps the new image while it waits, so you can allow it whenever the request appears. It gets no updates until it has registered. After you allow it, it can take up to about `check_interval_s` until it asks again.
+- In polling mode, or with a check-in in your own health check, the device rolls back unless you allow it early enough for it to ask again and check in before the confirm timeout. It asks about once a minute. After a rollback it checks in with its old token again. A permission that came too late stays open, so the device can use it the next time it gets the new image.
+
+Two kinds of device do not wait. One whose ID the project does not have yet registers as a new device while **Accept new boards** is on. One that already has a stored token, because it ran 1.3.0 or newer with a registration token or its own device token, checks in with the stored one. After the trial it registers by showing that token, and keeps it.
+
+A device's old token works until the device checks in with its new one after the trial, so an update that rolls back does not lock it out. With step 3 done, an image that cannot register for another reason, such as a revoked registration token, rolls back in every mode, unless the device has a stored token to check in with. The [guide](https://wiki.simpleota.com/guides/moving-to-registration-tokens/) covers devices that share a token and devices whose token was revoked.
 
 ---
 
@@ -186,6 +238,7 @@ The **[API reference](https://wassie-dev.github.io/simpleOTAClient-core/latest/)
 - Trials: `simpleota_confirm()`, `simpleota_is_trial_boot()`.
 - With `disable_auto_reboot`: `simpleota_reboot_for_update()`.
 - Managed mode can put an offered update off: `can_update` (since API 1.1). See [Putting an update off](#putting-an-update-off).
+- A registration token in `cfg.token` (since API 1.3). See [Tokens](#tokens).
 - Strict signing: `SIMPLEOTA_SECURITY_STRICT` and `project_id` (since API 1.2). See [Strict signing](#strict-signing).
 - Also `simpleota_set_server_url()`, `simpleota_current_build()`, `simpleota_last_offered_version()` and `simpleota_deinit()`.
 
@@ -210,9 +263,9 @@ Build-time knobs, as `-D` flags (PlatformIO `build_flags`; in the Arduino IDE a 
 
 The library's sources are C, so a flag must reach the C compiler: `build_flags` and `build_opt.h` both do.
 
-**Retry policy:** check-ins and status posts retry once after a 2-second delay when no response arrives (not during a trial, which sends each once). They never retry a received HTTP response. The firmware download does not retry in place; a failure is reported and a later check tries again.
+**Retry policy:** registrations, check-ins and status posts retry once after a 2-second delay when no response arrives (not during a trial, which sends each once). A request that got an HTTP response is not sent again in place, except after a rejected device token: when the server answers a check-in with 401 for the stored token and the image carries a registration token, the device registers in the same check, unless it is still waiting out the minute described under [Tokens](#tokens). If it gets a new token, it checks in once more with it. So one check can send two registrations, for example when the image's registration token changed: the device registers before it checks in, gets a 503, checks in with its stored token, gets a 401, and registers again. The firmware download does not retry in place; a failure is reported and a later check tries again.
 
-In managed mode, a check-in that got no answer (or a 5xx, 408 or 429) and a download that broke are tried again after 30 seconds, 2 minutes and 10 minutes, then at `check_interval_s`. A check-in answered with 429 or 503 and a `Retry-After` in seconds waits at least that long, a day at most, plus up to a tenth so a fleet does not come back at once; a trial keeps its quick checks. A download the server refuses, one longer than the offer's `size`, a bad checksum or signature, and a flash failure wait for the next regular check. Every wait of a minute or more is spread by up to about a tenth either way, so devices that power up together do not check in together from then on. In polling mode the sketch schedules its own calls.
+In managed mode, a check-in or registration that got no answer (or a 5xx, 408 or 429) and a download that broke are tried again after 30 seconds, 2 minutes and 10 minutes, then at `check_interval_s`. A check-in or registration answered with 429 or 503 and a `Retry-After` in seconds waits at least that long, a day at most, plus up to a tenth so a fleet does not come back at once; a trial keeps its quick checks. When an image with a changed registration token cannot register but the stored device token still works, the check-in succeeds, so the device tries to register again at the next regular check. A download the server refuses, one longer than the offer's `size`, a bad checksum or signature, and a flash failure wait for the next regular check. Every wait of a minute or more is spread by up to about a tenth either way, so devices that power up together do not check in together from then on. In polling mode the sketch schedules its own calls.
 
 ---
 
@@ -243,10 +296,10 @@ Failures report `failed` with a reason token that the dashboard shows inline on 
 | `download_stalled` | The download stopped sending; reported one to two `CONFIG_SIMPLEOTA_HTTP_TIMEOUT_MS` after its last byte |
 | `short_read` | The download was not the offer's `size` (without one, its Content-Length) |
 | `checksum_mismatch` | The SHA-256 of the download did not match the offer |
-| `update_end_failed` | The image failed ESP-IDF's image check, or the boot slot could not be switched |
+| `update_end_failed` | The image failed ESP-IDF's image check, the boot slot could not be switched, or NVS failed on a device that has, or may have, a stored token |
 | `state_save_failed` | The trial record could not be saved to NVS before the slot switch |
 
-Once a boot has worked out what happened to a trial, its `confirmed` or `rolled_back` report goes to an outbox in NVS (two slots, oldest dropped first) and never holds up an update. Reports are kept until the server answers, across reboots: any HTTP response counts as delivered, and the device does not act on what it says. Without a response the report is sent again, first after 10 s (three times), then at the normal check interval.
+Once a boot has worked out what happened to a trial, its `confirmed` or `rolled_back` report goes to an outbox in NVS (two slots, oldest dropped first) and never holds up an update. Reports are kept until they are delivered, across reboots. Any HTTP response counts as delivered, whatever it says, except a 401 for the stored device token: that report stays queued and is sent again at later checks, until the server accepts the device's token. A report also waits while the device has no token to send it with. Without a response the report is sent again, first after 10 s (three times), then at the normal check interval.
 
 ### Putting an update off
 
@@ -284,12 +337,16 @@ To test against a local server, issue it a certificate from your own CA (for exa
 
 - Anti-rollback: an offer whose build number is not above the running build is refused (`downgrade_refused`), because an old image's signature still verifies and old builds can carry fixed bugs. To go back, release the old code under a new, higher build number. The running build is the one stored with the image SimpleOTA installed; an image flashed some other way, such as over serial, reports the build in `image_build`, or build 0, so a device reused for another project takes that project's builds.
 - Download URLs that don't begin with `https://` are rejected before any connection is made.
-- Project tokens containing CR/LF or control characters are rejected to prevent HTTP header injection.
-- The library never retries a received HTTP response in place; only transport-level failures trigger an immediate retry, and later retries back off and are spread across the fleet. This prevents fleet-scale retry storms.
+- Tokens containing CR/LF or control characters are rejected to prevent HTTP header injection.
+- No request is repeated in a loop. A registration, check-in or status post that got no HTTP response is sent once more after 2 seconds, and a rejected device token leads to at most one more registration and one more check-in in the same check (see the retry policy under [Build options](#build-options)). In managed mode, later retries back off and are spread across the fleet, which prevents fleet-scale retry storms. A polling sketch must space out its own checks.
 
 ### What the library cannot do for you
 
-- **The token is stored in the sketch.** A project or device token is a plain string in the firmware image, so anyone who can read the flash can read it. For a production fleet, use per-device tokens where you can, and consider [Flash Encryption](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/security/flash-encryption.html) (which, like Secure Boot, needs a build under ESP-IDF).
+- **Tokens can be read from flash.** The registration token is a plain string in the firmware image, and the device token is in NVS, so anyone who can read the flash can read both. Never put a project token with API access in firmware. For a production fleet, consider [Flash Encryption](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/security/flash-encryption.html) (which, like Secure Boot, needs a build under ESP-IDF).
+  - The **device token** acts as that one device only.
+  - With the **registration token** someone can register new devices in your project, up to your plan's limit, and get the builds you deploy to those.
+  - If they also know the ID of one of your devices, they can ask to register as that device. The default ID is the Wi-Fi MAC address, which is not a secret. They then wait until you click **Allow registration**, whatever token the device uses. While your permission is open, the first board to ask with that ID gets the token, so check a request before you allow it. The same goes for a newly registered device until its first check-in.
+  - If the registration token leaks, revoke it on the dashboard. Devices that already registered keep working. Turning off **Accept new boards** only stops new devices.
 - **Certificate expiry depends on the clock.** A device that has not set its time (for example over SNTP) cannot tell an expired certificate from a current one, and whether mbedTLS checks the dates at all is fixed when the Arduino core is built. Certificate revocation is never checked. The chain, the hostname and the trusted roots are always verified. The certificate bundle keeps each root's name and key only, so a root's own expiry and constraints are not checked.
 
 ### Signed firmware
@@ -408,24 +465,17 @@ While a trial is running, no further update is downloaded: the other slot holds 
 
 ### Polling mode
 
-You must call `simpleota_confirm()` yourself. The natural place is at the top of `loop()`, *after* the sketch has proven it can do real work:
+You must call `simpleota_confirm()` yourself, *after* the sketch has proven it can do real work. Check in first: a successful check proves connectivity, TLS and the device's token, so an image that can no longer reach SimpleOTA rolls back instead of staying on a device that cannot be updated. A device that waits for your approval to register has not checked in, so it rolls back too unless you allow it early enough for it to ask again and check in before the confirm timeout. It asks about once a minute.
 
-```cpp
-void loop() {
-    if (WiFi.status() != WL_CONNECTED) connectWiFi();
-    simpleota_confirm();   // nothing happens without a trial
-    // ... your app code ...
-    bool update = false;
-    if (simpleota_check(&update) == ESP_OK && update) simpleota_apply();
-    delay(3600UL * 1000UL);
-}
-```
+While `simpleota_is_trial_boot()` is true, check again every few seconds, as in the [quick start](#polling-mode) and `examples/BasicOTA`. A sketch that waits an hour after one failed check misses the confirm timeout, and a healthy update rolls back. The `confirmed` report goes out with the first check after the confirm, so keep that one quick too.
 
 If you never call it, every update rolls back.
 
 ### Managed mode
 
 The managed task confirms the trial on its first successful check-in, which proves boot, connectivity, TLS, token auth and server reachability. No sketch code is needed.
+
+A registration answered with `approval_required` confirms the trial too, because the image reached the server with a valid registration token. The device stays on the new image and keeps asking to register. Until you click **Allow registration** it cannot check in, so it gets no updates, and its `confirmed` report is sent once it has a token. After you allow it, it can take up to about `check_interval_s` until it asks again. No other answer without a token confirms a trial.
 
 To confirm after your own health check instead:
 
@@ -438,7 +488,7 @@ if (simpleota_is_trial_boot() && applicationHealthy()) {
 }
 ```
 
-See `examples/RollbackOTA` for the full pattern.
+Include a successful check-in in your health check: without one, an image that cannot register or check in is kept, and no update can reach it. With `manual_confirm`, `approval_required` does not confirm the trial. See `examples/RollbackOTA` for the full pattern.
 
 ### Cellular and other high-latency transports
 
@@ -507,7 +557,7 @@ A scheme works for SimpleOTA when its CSV defines both `ota_0` and `ota_1` (see 
 
 ### Changing the scheme
 
-A normal Arduino IDE or arduino-cli USB sketch upload uses esptool to write the bootloader, `partitions.bin` at `0x8000`, `boot_app0.bin` at `0xe000`, and the app, so the selected partition scheme is applied. Network OTA, including a SimpleOTA update, writes only the app image, so the scheme cannot be changed over the air. If you are moving off a single-slot scheme, enable *Erase All Flash Before Sketch Upload* for that USB flash (PlatformIO: `pio run -t erase` first) so NVS and stored build numbers reset cleanly. Boards already on a two-slot layout do not need a full erase just to upload a new sketch.
+A normal Arduino IDE or arduino-cli USB sketch upload uses esptool to write the bootloader, `partitions.bin` at `0x8000`, `boot_app0.bin` at `0xe000`, and the app, so the selected partition scheme is applied. Network OTA, including a SimpleOTA update, writes only the app image, so the scheme cannot be changed over the air. If you are moving off a single-slot scheme, enable *Erase All Flash Before Sketch Upload* for that USB flash (PlatformIO: `pio run -t erase` first) so NVS and stored build numbers reset cleanly. That also erases the device's token, so it must register again (see [Tokens](#tokens)). Boards already on a two-slot layout do not need a full erase just to upload a new sketch.
 
 For mixed schemes in one fleet, set [`partition_profile`](https://wassie-dev.github.io/simpleOTAClient-core/latest/structsimpleota__config__t.html) to matching artifact profiles. A blank `partition_profile` on the artifact or on the device matches any value for that field only; `chip_family`, `board_id`, `framework` and `hardware_revision` still filter offers.
 
@@ -515,7 +565,7 @@ For mixed schemes in one fleet, set [`partition_profile`](https://wassie-dev.git
 
 ## Footprint
 
-The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the ESP32 is 63,792 bytes larger than with 1.0.0 on Arduino-ESP32 2.0.17, and 68,820 bytes larger on 3.3.0, about the size of the bundle. 1.2.0 adds about 1.5 KB to BasicOTA over 1.0.1 (1,500 bytes on the ESP32, 1,626 on the ESP32-C6, Arduino-ESP32 3.3.0). Building with `-DSIMPLEOTA_DISABLE_SIGNED_UPDATES` leaves the Ed25519 verifier out: BasicOTA for the ESP32 is 14,552 bytes smaller. The library uses `esp_http_client`, not `HTTPClient`, so a sketch that also uses `HTTPClient` links both HTTP stacks, about 23 KB more than it would with one. mbedTLS is shared.
+The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the ESP32 is 63,792 bytes larger than with 1.0.0 on Arduino-ESP32 2.0.17, and 68,820 bytes larger on 3.3.0, about the size of the bundle. 1.2.0 adds about 1.5 KB to BasicOTA over 1.0.1 (1,500 bytes on the ESP32, 1,626 on the ESP32-C6, Arduino-ESP32 3.3.0). 1.3.0 adds another 4,380 bytes (ESP32, Arduino-ESP32 3.3.12). Building with `-DSIMPLEOTA_DISABLE_SIGNED_UPDATES` leaves the Ed25519 verifier out: BasicOTA for the ESP32 is 14,552 bytes smaller. The library uses `esp_http_client`, not `HTTPClient`, so a sketch that also uses `HTTPClient` links both HTTP stacks, about 23 KB more than it would with one. mbedTLS is shared.
 
 ---
 
@@ -535,7 +585,12 @@ The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the
 
 | Symptom | Likely cause |
 | --- | --- |
-| `simpleota_check()` returns `ESP_FAIL` | No response, or an error status: no network, a bad token, or the server is down. Raise the [log level](#logging) and look for the `check:` line. |
+| `simpleota_check()` returns `ESP_FAIL` | No response, an error status, or the device is not registered yet: no network, a bad token, or the server is down. Raise the [log level](#logging) and look for the `check:` line. |
+| The log says `not registered (approval_required)`, and checks fail with HTTP 401 or 200 | The registration token works, so do not replace it. The project already has a device with this ID, and this one did not show that device's current token, so it waits for you. That is expected when its NVS was erased, when it was flashed over USB with another token, when you revoked its token, or when it [moved over the air](#moving-devices-to-a-registration-token) from 1.2.0 or older, or from 1.3.0 or newer with a project token. Click **Allow registration** in the **Devices** list or on the device's page only if you erased or reflashed this device, or checked on the device itself that it runs a build with a registration token. Otherwise the request may come from another board that uses its ID, so leave the request. That board cannot register until you allow it. |
+| The log says `not registered (...)` with another status | The registration token works, so do not replace it. `registration_closed`: the device is new, and **Accept new boards** is off. `over_limit`: the device is new, and your plan has no room for it. `device_inactive`: the device is deactivated on the dashboard. `device_id_required`: `cfg.device_id` is blank or longer than 64 characters. The device asks again by itself at a later check. |
+| The log says `registration failed (HTTP 401)` | The server does not know the registration token, or it was revoked. Check `cfg.token`, or create a new registration token. |
+| The log says `registration failed` with another number | This says nothing about the registration token. `-1`: usually no response, so check the network and TLS trust. `404`: the server at `cfg.base_url` has no registration endpoint. `408`, `429` or `5xx`: the server is busy or down, and the device tries again. |
+| Checks fail with HTTP 401, and the log has none of the lines above | The library is 1.2.0 or older and `cfg.token` is a registration token ([how to check](#quick-start)), or the server rejected a project or device token, compiled in or stored. After a refused registration the device waits at least a minute before it asks again, and checks in between log only the 401, so watch the log for longer than that before you decide. |
 | `simpleota_check()` returns `ESP_OK` but never offers an update | No active deployment targets this device, or the build it reports is already the latest. The `check:` line shows the server's status. |
 | `update_begin_failed` | Partition table has no second OTA slot, or the OTA slot is too small for the firmware being applied. |
 | `SIMPLEOTA_CHECKSUM_FAIL` | The firmware object was replaced or corrupted on the server between the check and the download. |
@@ -543,7 +598,7 @@ The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the
 | A sketch flashed over USB is replaced by the server's release | Expected: the device reports build 0 for an image SimpleOTA did not install. Only if you flash release images over USB, see [When to set `image_build`](#when-to-set-image_build). |
 | `simpleota_apply()` returns `SIMPLEOTA_DOWNGRADE` | The server offered a build that is not above the one the device runs. To go back, upload the old code again as a new build. |
 | Download stalls or times out | Weak Wi-Fi signal, or `CONFIG_SIMPLEOTA_HTTP_TIMEOUT_MS` is too short for the link. Increase the timeout or improve signal quality. |
-| `simpleota_init()` returns `ESP_ERR_INVALID_ARG` | A missing token or one with control characters, a `base_url` that is not `https://`, a signing key that does not parse or whose key id is over 64 characters, `SIMPLEOTA_SECURITY_SIGNED` or `SIMPLEOTA_SECURITY_STRICT` without a signing key, `SIMPLEOTA_SECURITY_STRICT` without a `project_id`, a `project_id` that is not a lowercase hyphenated UUID, or a signing key or signed mode in a build with `SIMPLEOTA_DISABLE_SIGNED_UPDATES`. The log says which. |
+| `simpleota_init()` returns `ESP_ERR_INVALID_ARG` | A missing token on a device that has none stored, a token with control characters, a `base_url` that is not `https://`, a signing key that does not parse or whose key id is over 64 characters, `SIMPLEOTA_SECURITY_SIGNED` or `SIMPLEOTA_SECURITY_STRICT` without a signing key, `SIMPLEOTA_SECURITY_STRICT` without a `project_id`, a `project_id` that is not a lowercase hyphenated UUID, or a signing key or signed mode in a build with `SIMPLEOTA_DISABLE_SIGNED_UPDATES`. The log says which. |
 | Strict signing refuses every update with `signature_invalid` | The build has no strict signature (the CLI makes one), or `project_id` is not this project's UUID. The log says whether the offer had no strict signature or it did not verify. |
 
 ---

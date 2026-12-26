@@ -565,7 +565,7 @@ For mixed schemes in one fleet, set [`partition_profile`](https://wassie-dev.git
 
 ## Footprint
 
-The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the ESP32 is 63,792 bytes larger than with 1.0.0 on Arduino-ESP32 2.0.17, and 68,820 bytes larger on 3.3.0, about the size of the bundle. 1.2.0 adds about 1.5 KB to BasicOTA over 1.0.1 (1,500 bytes on the ESP32, 1,626 on the ESP32-C6, Arduino-ESP32 3.3.0). 1.3.0 adds another 4,404 bytes (ESP32, Arduino-ESP32 3.3.12). Building with `-DSIMPLEOTA_DISABLE_SIGNED_UPDATES` leaves the Ed25519 verifier out: BasicOTA for the ESP32 is 14,552 bytes smaller. The library uses `esp_http_client`, not `HTTPClient`, so a sketch that also uses `HTTPClient` links both HTTP stacks, about 23 KB more than it would with one. mbedTLS is shared.
+The default TLS trust links Arduino-ESP32's certificate bundle. BasicOTA for the ESP32 is 63,792 bytes larger than with 1.0.0 on Arduino-ESP32 2.0.17, and 68,820 bytes larger on 3.3.0, about the size of the bundle. 1.2.0 adds about 1.5 KB to BasicOTA over 1.0.1 (1,500 bytes on the ESP32, 1,626 on the ESP32-C6, Arduino-ESP32 3.3.0). 1.3.0 adds another 4,380 bytes (ESP32, Arduino-ESP32 3.3.12). Building with `-DSIMPLEOTA_DISABLE_SIGNED_UPDATES` leaves the Ed25519 verifier out: BasicOTA for the ESP32 is 14,552 bytes smaller. The library uses `esp_http_client`, not `HTTPClient`, so a sketch that also uses `HTTPClient` links both HTTP stacks, about 23 KB more than it would with one. mbedTLS is shared.
 
 ---
 

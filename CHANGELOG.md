@@ -2,7 +2,7 @@
 
 ## 1.3.0 (unreleased)
 
-Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wassie-dev/simpleOTAClient-core) 1.3.0 (1ff04ab). API 1.3 (`SIMPLEOTA_API_VERSION_MINOR` is 3): additions only. A sketch written for 1.2.0 builds unchanged, and compiled-in project and device tokens keep working for check-ins.
+Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wassie-dev/simpleOTAClient-core) 1.3.0 (d6b86ae). API 1.3 (`SIMPLEOTA_API_VERSION_MINOR` is 3): additions only. A sketch written for 1.2.0 builds unchanged, and compiled-in project and device tokens keep working for check-ins.
 
 ### Added
 
@@ -26,7 +26,7 @@ Registration tokens, by moving to [SimpleOTAClient-core](https://github.com/wass
 
 ### Footprint
 
-BasicOTA for the ESP32 is 4,404 bytes larger than with 1.2.0, on Arduino-ESP32 3.3.12.
+BasicOTA for the ESP32 is 4,380 bytes larger than with 1.2.0, on Arduino-ESP32 3.3.12.
 
 ## 1.2.0
 
